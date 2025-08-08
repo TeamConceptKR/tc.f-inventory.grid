@@ -32,6 +32,20 @@ RegisterCommand('inv', function()
   if not open then TriggerServerEvent('inv:sv:get') end
 end)
 
+-- K key toggle (code 311 is K in FiveM)
+CreateThread(function()
+  while true do
+    Wait(0)
+    if IsControlJustReleased(0, 311) then -- K
+      if not open then
+        TriggerServerEvent('inv:sv:get')
+      else
+        -- simple close by rebuilding empty? For now just rely on ESC / UI close improvements later
+      end
+    end
+  end
+end)
+
 -- rudimentary drag simulation via command (fromX fromY toX toY)
 RegisterCommand('inv_move', function(_,args)
   if not current then return end
