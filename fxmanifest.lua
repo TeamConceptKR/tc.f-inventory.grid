@@ -18,3 +18,6 @@ server_script "@tc.d-database.ext-oxmysql/lib/MySQL.lua"
 shared_scripts { 'shared/items.lua', 'shared/config.lua' }
 server_scripts { 'server/**.lua' }
 client_scripts { 'client/**.lua' }
+
+-- Serve embedded UI assets (icons) for use inside BDUK NUI via nui:// or cfx-nui
+files { 'ui/**/*' }

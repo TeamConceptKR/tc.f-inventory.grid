@@ -46,8 +46,8 @@ local function calc_weight(grid)
   for y,row in pairs(grid) do
     for x, cell in pairs(row) do
       if cell and cell.item then
-        local def = inv_cfg.item_defs[cell.item]
-        if def then total = total + (def.weight * (cell.qty or 1)) end
+  local def = (_G.inv_item_defs and _G.inv_item_defs[cell.item])
+  if def and def.weight then total = total + (def.weight * (cell.qty or 1)) end
       end
     end
   end
@@ -95,10 +95,42 @@ local function get_player(src)
   return sys.get_player(src)
 end
 
+-- Resolve unique_id for a source with graceful fallback to devkits user
+local function resolve_uid_for_src(src)
+  local player = get_player(src)
+  if player and player.meta and player.meta.unique_id then
+    return player.meta.unique_id, player
+  end
+  local ok, user = pcall(function()
+    return exports['tc.d-core.developmentkits']:get_user(src)
+  end)
+  if ok and user and user.unique_id then
+    return user.unique_id, nil
+  end
+  return nil, nil
+end
+
 RegisterNetEvent('inv:sv:get', function()
-  local src=source; local player=get_player(src); if not player then return end
-  local uid=player.meta.unique_id
+  local src=source
+  log('debug','inv:sv:get received from '..tostring(src))
+  local player=get_player(src)
+  local uid=nil
+  if player and player.meta and player.meta.unique_id then
+    uid = player.meta.unique_id
+  else
+    -- Fallback: pull from bdtk (user layer) so first open isn't blocked
+    local user = exports['tc.d-core.developmentkits']:get_user(src)
+    if user and user.unique_id then
+      uid = user.unique_id
+      log('warn','player object missing, using user unique_id fallback '..tostring(uid))
+    else
+      log('warn','player object & user unique_id both missing for '..tostring(src))
+      return
+    end
+  end
+  log('debug','loading inventory uid='..tostring(uid))
   local grid, weight, version = load_inventory(uid)
+  log('debug','inventory loaded version='..version..' weight='..weight)
   TriggerClientEvent('inv:cl:open', src, { grid=grid, weight=weight, version=version })
 end)
 
@@ -125,6 +157,83 @@ RegisterNetEvent('inv:sv:remove_item', function(item, qty)
   if not ok then TriggerClientEvent('bduk:notify', src, { type='error', message='삭제 실패: '..err }) return end
   weight = calc_weight(grid)
   version = save_inventory(uid,grid,weight,version)
+  TriggerClientEvent('inv:cl:update', src, { grid=grid, weight=weight, version=version })
+end)
+
+-- 개발/테스트용: 현재 아이템 정의 목록을 순회하여 한 번에 지급하는 명령어
+-- BDTK 커맨드 브리지를 우선 사용, 없으면 RegisterCommand 폴백
+local function grant_item_pack(src)
+  local uid, _player = resolve_uid_for_src(src)
+  if not uid then
+    TriggerClientEvent('bduk:notify', src, { type='error', message='대상 식별 실패: 플레이어/유저 ID 없음' })
+    log('warn','inv_pack aborted: no uid for src '..tostring(src))
+    return
+  end
+  local grid, weight, version = load_inventory(uid)
+  local added = 0
+  for item, def in pairs(inv_item_defs or {}) do
+    local ok = place_item(grid, item, math.min(def.stack or 1, 3))
+    if ok then added = added + 1 end
+  end
+  weight = calc_weight(grid)
+  if inv_cfg.enforce_weight and weight > inv_cfg.player_inventory.max_weight then
+    -- 저장은 하지 않고 안내
+    TriggerClientEvent('bduk:notify', src, { type='error', message='무게 초과로 일부 아이템 지급 불가' })
+  end
+  version = save_inventory(uid,grid,weight,version)
+  TriggerClientEvent('inv:cl:update', src, { grid=grid, weight=weight, version=version })
+  TriggerClientEvent('bduk:notify', src, { type='info', message=('아이템 팩 지급: %d종'):format(added) })
+end
+
+-- Try register via devkits (if available)
+CreateThread(function()
+  local ok, err = pcall(function()
+    local d = exports['tc.d-core.developmentkits']
+    if d and d.register_command then
+      d:register_command('inv_pack', function(src,_args)
+        grant_item_pack(src)
+      end, { help='현재 아이템 정의 묶음 지급(개발용)' })
+      log('debug','devkits command inv_pack registered')
+      return
+    end
+  end)
+  if not ok then log('warn','devkits command register failed: '..tostring(err)) end
+  -- Fallback
+  RegisterCommand('inv_pack', function(src)
+    if src and src ~= 0 then grant_item_pack(src) end
+  end)
+end)
+
+-- use one item at cell (x,y)
+RegisterNetEvent('inv:sv:use', function(item, x, y)
+  local src=source; local player=get_player(src); if not player then return end
+  local uid=player.meta.unique_id
+  local grid, weight, version = load_inventory(uid)
+  x = tonumber(x); y = tonumber(y)
+  local cell = (y and grid[y]) and grid[y][x]
+  if not cell or cell.item ~= item then TriggerClientEvent('bduk:notify', src, { type='error', message='해당 칸에 아이템이 없음' }); return end
+  -- demo: 사용은 1개 소모
+  local ok, err = remove_item(grid, item, 1)
+  if not ok then TriggerClientEvent('bduk:notify', src, { type='error', message='사용 실패: '..tostring(err) }); return end
+  weight = calc_weight(grid)
+  version = save_inventory(uid,grid,weight,version)
+  TriggerClientEvent('bduk:notify', src, { type='success', message='아이템 사용됨: '..item })
+  TriggerClientEvent('inv:cl:update', src, { grid=grid, weight=weight, version=version })
+end)
+
+-- drop one item at cell (x,y)
+RegisterNetEvent('inv:sv:drop', function(item, x, y)
+  local src=source; local player=get_player(src); if not player then return end
+  local uid=player.meta.unique_id
+  local grid, weight, version = load_inventory(uid)
+  x = tonumber(x); y = tonumber(y)
+  local cell = (y and grid[y]) and grid[y][x]
+  if not cell or cell.item ~= item then TriggerClientEvent('bduk:notify', src, { type='error', message='해당 칸에 아이템이 없음' }); return end
+  local ok, err = remove_item(grid, item, 1)
+  if not ok then TriggerClientEvent('bduk:notify', src, { type='error', message='버리기 실패: '..tostring(err) }); return end
+  weight = calc_weight(grid)
+  version = save_inventory(uid,grid,weight,version)
+  TriggerClientEvent('bduk:notify', src, { type='warn', message='아이템 버림: '..item })
   TriggerClientEvent('inv:cl:update', src, { grid=grid, weight=weight, version=version })
 end)
 

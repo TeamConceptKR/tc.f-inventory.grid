@@ -14,6 +14,16 @@ Foundational grid inventory.
 ## Exports
 - give_item(source,item,qty)
 
+## UI Icons
+- Item definitions may specify `icon` as:
+	- Embedded asset under `ui/icons` (e.g., `water.svg`) resolved to `nui://tc.f-inventory.grid/ui/icons/water.svg`.
+	- Full URL (`https://...`) or data URI (`data:image/...`).
+- Configure defaults in `shared/config.lua` under `inv_cfg.icons`.
+
+## Commands
+- inv: open inventory (client; also bound to K)
+- inv_pack: grant a pack of all defined items for testing (server command via BDTK if present, otherwise native RegisterCommand)
+
 ## Next Steps
 - Drag & drop rearrange (client -> server validation)
 - Stacking logic & weight enforcement
